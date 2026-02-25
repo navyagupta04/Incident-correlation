@@ -1,0 +1,18 @@
+body {
+  font-family: Arial, sans-serif;
+  margin: 2rem;
+  color: #222;
+  background: #f7f7f7;
+}
+
+h1 {
+  margin-bottom: 1rem;
+}
+
+#incidents {
+  padding: 1rem;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  background: #fff;
+  white-space: pre-wrap;
+}
