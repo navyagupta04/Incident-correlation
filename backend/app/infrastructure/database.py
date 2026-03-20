@@ -5,6 +5,6 @@ should use package exports. This module exists to satisfy path-level
 requirements while keeping package-based imports stable.
 """
 
-from app.infrastructure.database import Base, SessionLocal, engine, ensure_icre_schema, get_db
+from app.infrastructure.database import Base, ensure_icre_schema, get_db
 
-__all__ = ["Base", "SessionLocal", "engine", "ensure_icre_schema", "get_db"]
+__all__ = ["Base", "ensure_icre_schema", "get_db"]

@@ -2,21 +2,32 @@
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from uuid import NAMESPACE_URL, uuid5
+from typing import Any
+
+from sqlalchemy import select
 
 from app.domain.entities import Alert as DomainAlert
 from app.domain.entities import Incident as DomainIncident
 from app.domain.services import THRESHOLD, compute_score, severity_label
 from app.infrastructure.database.session import db_session_manager
 from app.infrastructure.models.alert import Alert as AlertModel
+from app.infrastructure.models.incident import IncidentAlertMap
 from app.infrastructure.repositories.alert_repository import AlertRepository
 from app.infrastructure.repositories.incident_repository import IncidentRepository
+from app.ml.features import build_pair_features
+from app.ml.inference import predict_same_incident_probability, use_ml_correlation
 
-WINDOW_MINUTES = 10
+WINDOW_MINUTES = 360
+CANDIDATE_WINDOW_MINUTES = 60
+MAX_INCIDENT_TIME_GAP_MINUTES = 60
+MODEL_THRESHOLD = 0.60
 _SEVERITY_PRIORITY = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -36,23 +47,98 @@ def _combine_model_timestamp(model: AlertModel) -> datetime | None:
     return AlertRepository._combine_occurred_timestamp(model)
 
 
+def _quarantine_details(model: AlertModel) -> str:
+    site = (model.sicode or "").strip()
+    return (
+        f"site={site or '<empty>'}; "
+        f"occurreddate={model.occurreddate}; "
+        f"occuredtime={model.occuredtime}"
+    )
+
+
+def _alert_rejection_reason(model: AlertModel) -> str | None:
+    if model.sicode is None or not model.sicode.strip():
+        return "invalid site"
+
+    if model.occurreddate is None:
+        return "missing timestamp"
+
+    raw_time = model.occuredtime
+    if raw_time is not None:
+        if not isinstance(raw_time, str):
+            return "malformed data"
+        try:
+            time.fromisoformat(raw_time)
+        except ValueError:
+            return "malformed data"
+
+    occurred_at = _combine_model_timestamp(model)
+    if occurred_at is None:
+        return "missing timestamp"
+    return None
+
+
+def to_domain_alert_with_reason(model: AlertModel) -> tuple[DomainAlert | None, str | None]:
+    """Convert ORM alert model to domain entity or classify rejection reason."""
+    rejection_reason = _alert_rejection_reason(model)
+    if rejection_reason is not None:
+        return None, rejection_reason
+
+    occurred_at = _combine_model_timestamp(model)
+    if occurred_at is None:
+        return None, "missing timestamp"
+
+    return (
+        DomainAlert(
+            alert_id=model.incrowid,
+            site_code=model.sicode or "",
+            occurred_at=occurred_at,
+            zone_name=model.zname,
+            location_name=model.lname,
+            level_name=model.levelname,
+            priority=model.priority,
+            incident_type=model.incidenttypename,
+            incident_category=model.incidentcatname,
+        ),
+        None,
+    )
+
+
 def to_domain_alert(model: AlertModel) -> DomainAlert | None:
     """Convert ORM alert model to domain entity."""
-    occurred_at = _combine_model_timestamp(model)
-    if occurred_at is None or model.sicode is None:
-        return None
+    converted, _reason = to_domain_alert_with_reason(model)
+    return converted
 
-    return DomainAlert(
-        alert_id=model.incrowid,
-        site_code=model.sicode,
-        occurred_at=occurred_at,
-        zone_name=model.zname,
-        location_name=model.lname,
-        level_name=model.levelname,
-        priority=model.priority,
-        incident_type=model.incidenttypename,
-        incident_category=model.incidentcatname,
-    )
+
+def _recent_mapped_alerts_by_incident(
+    incident_repo: IncidentRepository,
+    incident_ids: list[str],
+    *,
+    limit_per_incident: int = 10,
+) -> dict[str, list[AlertModel]]:
+    """Return up to `limit_per_incident` most recent mapped alerts per incident."""
+    if not incident_ids:
+        return {}
+
+    rows = incident_repo._session.execute(
+        select(IncidentAlertMap.incident_id, AlertModel)
+        .join(AlertModel, AlertModel.incrowid == IncidentAlertMap.alert_id)
+        .where(IncidentAlertMap.incident_id.in_(incident_ids))
+    ).all()
+
+    by_incident: dict[str, list[tuple[datetime, AlertModel]]] = defaultdict(list)
+    for incident_id, alert_model in rows:
+        occurred_at = _combine_model_timestamp(alert_model)
+        if occurred_at is None:
+            continue
+        by_incident[incident_id].append((occurred_at, alert_model))
+
+    result: dict[str, list[AlertModel]] = {}
+    for incident_id, dated_alerts in by_incident.items():
+        dated_alerts.sort(key=lambda item: item[0], reverse=True)
+        result[incident_id] = [alert for _ts, alert in dated_alerts[:limit_per_incident]]
+
+    return result
 
 
 def _incident_id_from_cluster(cluster: _ClusterState) -> str:
@@ -90,6 +176,21 @@ def _cluster_to_incident(cluster: _ClusterState) -> DomainIncident:
         alert_ids=tuple(sorted(set(cluster.alert_ids))),
         explanation=_cluster_explanation(cluster),
     )
+
+
+def _build_explanation(alert_a: Any, alert_b: Any, *, reason: str | None = None) -> dict[str, Any]:
+    vector = build_pair_features(alert_a, alert_b)
+    explanation: dict[str, Any] = {
+        "same_site": bool(vector[2] >= 0.5),
+        "same_zone": bool(vector[3] >= 0.5),
+        "event_type_match": bool(vector[6] >= 0.5),
+        "category_match": bool(vector[7] >= 0.5),
+        "severity_difference": round(float(vector[8]), 4),
+        "time_difference_minutes": round(float(vector[0]) / 60.0, 2),
+    }
+    if reason is not None:
+        explanation["reason"] = reason
+    return explanation
 
 
 def cluster_alerts(alert_list: list[DomainAlert]) -> list[DomainIncident]:
@@ -146,8 +247,9 @@ def cluster_alerts(alert_list: list[DomainAlert]) -> list[DomainIncident]:
     return incidents
 
 
-def run_agent_for_alert(alert_id: int) -> dict[str, str | float | int | bool]:
+def run_agent_for_alert(alert_id: int) -> dict[str, Any]:
     """Run deterministic incident decisioning for one alert id."""
+    model_threshold = MODEL_THRESHOLD
     with db_session_manager.session_scope() as session:
         alert_repo = AlertRepository(session)
         incident_repo = IncidentRepository(session)
@@ -163,11 +265,21 @@ def run_agent_for_alert(alert_id: int) -> dict[str, str | float | int | bool]:
                 "incident_id": existing_for_pivot.id,
                 "decision": "merge",
                 "score": 1.0,
-                "threshold": THRESHOLD,
+                "threshold": model_threshold,
+                "explanation": _build_explanation(
+                    pivot_model,
+                    pivot_model,
+                    reason="alert already mapped to an existing incident",
+                ),
             }
 
-        pivot = to_domain_alert(pivot_model)
+        pivot, pivot_rejection = to_domain_alert_with_reason(pivot_model)
         if pivot is None:
+            incident_repo.quarantine_alert(
+                alert_id=alert_id,
+                reason=pivot_rejection or "malformed data",
+                details=_quarantine_details(pivot_model),
+            )
             raise ValueError(f"Alert {alert_id} has incomplete timestamp/site values.")
 
         # Incremental correlation only considers existing same-site incidents
@@ -175,21 +287,29 @@ def run_agent_for_alert(alert_id: int) -> dict[str, str | float | int | bool]:
         candidates = incident_repo.list_active_incidents_for_site(
             site_code=pivot.site_code,
             pivot_time=pivot.occurred_at,
-            window_minutes=WINDOW_MINUTES,
+            window_minutes=CANDIDATE_WINDOW_MINUTES,
         )
-        representative_alerts = incident_repo.get_latest_mapped_alerts_by_incident(
+        mapped_alerts_by_incident = _recent_mapped_alerts_by_incident(
+            incident_repo,
             [incident.id for incident in candidates]
         )
 
-        matched_incidents: list[tuple[object, float]] = []
+        incident_scores: list[tuple[object, float, dict[str, Any] | None]] = []
 
         for candidate in candidates:
-            mapped_alert = representative_alerts.get(candidate.id)
-            # Use most recent mapped alert as incident representative when
-            # available; otherwise fall back to incident end_time/severity.
-            if mapped_alert is not None:
-                representative = to_domain_alert(mapped_alert)
-            else:
+            time_gap = pivot.occurred_at - candidate.end_time
+            if time_gap.total_seconds() > (MAX_INCIDENT_TIME_GAP_MINUTES * 60):
+                _LOGGER.debug(
+                    "Skipping incident %s for alert %s due to time gap %.1fs > %ss",
+                    candidate.id,
+                    alert_id,
+                    time_gap.total_seconds(),
+                    MAX_INCIDENT_TIME_GAP_MINUTES * 60,
+                )
+                continue
+
+            mapped_alert_models = mapped_alerts_by_incident.get(candidate.id, [])
+            if not mapped_alert_models:
                 representative = DomainAlert(
                     alert_id=0,
                     site_code=candidate.site_code,
@@ -197,67 +317,120 @@ def run_agent_for_alert(alert_id: int) -> dict[str, str | float | int | bool]:
                     priority=candidate.severity,
                     level_name=candidate.severity,
                 )
-            if representative is None:
+                mapped_alerts: list[DomainAlert] = [representative]
+            else:
+                mapped_alerts = []
+                for mapped_alert in mapped_alert_models:
+                    representative, representative_rejection = to_domain_alert_with_reason(mapped_alert)
+                    if representative is None:
+                        incident_repo.quarantine_alert(
+                            alert_id=mapped_alert.incrowid,
+                            reason=representative_rejection or "malformed data",
+                            details=_quarantine_details(mapped_alert),
+                        )
+                        continue
+                    mapped_alerts.append(representative)
+
+            if not mapped_alerts:
                 continue
 
-            score_card = compute_score(pivot, representative)
-            score = float(score_card["score"])
-            if score >= THRESHOLD:
-                matched_incidents.append((candidate, score))
+            incident_score = 0.0
+            incident_explanation: dict[str, Any] | None = None
+            used_fallback = False
+            for representative in mapped_alerts:
+                pair_explanation = _build_explanation(pivot, representative)
+                if not (pair_explanation["same_site"] and pair_explanation["same_zone"]):
+                    continue
+                try:
+                    if not use_ml_correlation():
+                        raise RuntimeError("ML correlation disabled by USE_ML_CORRELATION.")
+                    probability = float(predict_same_incident_probability(pivot, representative))
+                except Exception as exc:
+                    used_fallback = True
+                    score_card = compute_score(pivot, representative)
+                    probability = float(score_card["score"])
+                    _LOGGER.warning(
+                        "ML inference failed, using deterministic scoring | alert_id=%s incident_id=%s error=%s",
+                        alert_id,
+                        candidate.id,
+                        str(exc),
+                    )
 
-        if matched_incidents:
-            # Deterministic primary: highest score, then lexical incident id.
-            primary_incident, primary_score = min(
-                matched_incidents,
+                if probability > incident_score:
+                    incident_score = probability
+                    incident_explanation = pair_explanation
+                if probability > 0.95:
+                    break
+
+            _LOGGER.info(
+                "Pivot alert %s vs incident %s max_probability=%.3f",
+                pivot.alert_id,
+                candidate.id,
+                incident_score,
+            )
+            _LOGGER.debug(
+                "Incident scoring details | alert_id=%s incident_id=%s threshold=%.2f fallback=%s comparisons=%s",
+                alert_id,
+                candidate.id,
+                model_threshold,
+                used_fallback,
+                len(mapped_alerts),
+            )
+            incident_scores.append((candidate, incident_score, incident_explanation))
+
+        best_explanation: dict[str, Any] | None = None
+        if incident_scores:
+            best_incident, best_score, best_explanation = min(
+                incident_scores,
                 key=lambda item: (-item[1], item[0].id),
             )
-            secondary_ids = [incident.id for incident, _ in matched_incidents if incident.id != primary_incident.id]
 
-            if secondary_ids:
-                incident_repo.consolidate_into_primary_incident(
-                    primary_incident_id=primary_incident.id,
-                    secondary_incident_ids=secondary_ids,
+            _LOGGER.info(
+                "Selected incident %s with probability %.4f | alert_id=%s candidates=%s",
+                best_incident.id,
+                best_score,
+                alert_id,
+                len(incident_scores),
+            )
+
+            if best_score < model_threshold:
+                best_incident = None
+
+            if best_incident is not None:
+                merged_start = min(pivot.occurred_at, best_incident.start_time)
+                merged_end = max(pivot.occurred_at, best_incident.end_time)
+                merged_severity = max(
+                    [severity_label(pivot), best_incident.severity],
+                    key=lambda label: _SEVERITY_PRIORITY.get(label, 0),
                 )
 
-            merged_start = min(
-                [pivot.occurred_at] + [incident.start_time for incident, _ in matched_incidents]
-            )
-            merged_end = max(
-                [pivot.occurred_at] + [incident.end_time for incident, _ in matched_incidents]
-            )
-            merged_severity = max(
-                [severity_label(pivot)] + [incident.severity for incident, _ in matched_incidents],
-                key=lambda label: _SEVERITY_PRIORITY.get(label, 0),
-            )
-
-            explanation = (
-                f"Merged by deterministic agent using score {primary_score:.4f} "
-                f"for alert {alert_id}."
-            )
-            decision = "merge"
-            if secondary_ids:
                 explanation = (
-                    f"Consolidated {1 + len(secondary_ids)} incidents by deterministic agent; "
-                    f"primary score {primary_score:.4f} for alert {alert_id}."
+                    f"Merged by probabilistic agent using score {best_score:.4f} "
+                    f"for alert {alert_id}."
                 )
-                decision = "consolidate"
 
-            incident_repo.upsert_incident_with_alerts(
-                incident_id=primary_incident.id,
-                site_code=primary_incident.site_code,
-                start_time=merged_start,
-                end_time=merged_end,
-                severity=merged_severity,
-                explanation=explanation,
-                alert_ids=[alert_id],
-            )
-            return {
-                "alert_id": alert_id,
-                "incident_id": primary_incident.id,
-                "decision": decision,
-                "score": round(primary_score, 4),
-                "threshold": THRESHOLD,
-            }
+                incident_repo.upsert_incident_with_alerts(
+                    incident_id=best_incident.id,
+                    site_code=best_incident.site_code,
+                    start_time=merged_start,
+                    end_time=merged_end,
+                    severity=merged_severity,
+                    explanation=explanation,
+                    alert_ids=[alert_id],
+                )
+                return {
+                    "alert_id": alert_id,
+                    "incident_id": best_incident.id,
+                    "decision": "merge",
+                    "score": round(best_score, 4),
+                    "threshold": model_threshold,
+                    "explanation": best_explanation
+                    or _build_explanation(
+                        pivot,
+                        pivot,
+                        reason="merged into best candidate incident",
+                    ),
+                }
 
         # No active incident matched: create a new deterministic incident.
         single_cluster = _ClusterState(
@@ -282,5 +455,14 @@ def run_agent_for_alert(alert_id: int) -> dict[str, str | float | int | bool]:
             "incident_id": incident.incident_id,
             "decision": "create",
             "score": 0.0,
-            "threshold": THRESHOLD,
+            "threshold": model_threshold,
+            "explanation": (
+                dict(best_explanation, reason="best candidate below threshold")
+                if best_explanation is not None
+                else _build_explanation(
+                    pivot,
+                    pivot,
+                    reason="no eligible candidate incident for merge",
+                )
+            ),
         }

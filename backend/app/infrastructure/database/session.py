@@ -1,11 +1,3 @@
-"""Database session manager.
-
-Design goals:
-- Avoid opening DB connections at startup.
-- Centralize engine/session creation.
-- Provide context-managed session lifecycle.
-"""
-
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Optional

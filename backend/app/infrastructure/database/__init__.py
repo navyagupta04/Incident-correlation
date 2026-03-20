@@ -9,48 +9,41 @@ Notes:
 
 from collections.abc import Generator
 
-from sqlalchemy import create_engine, text
-from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy import text
+from sqlalchemy.orm import DeclarativeBase, Session
+from sqlalchemy.sql.elements import TextClause
 
-from app.core.config import get_settings
+from app.infrastructure.database.session import db_session_manager
 
 
 class Base(DeclarativeBase):
     """Declarative base for infrastructure ORM models."""
 
 
-_settings = get_settings()
-engine = create_engine(
-    _settings.database_url,
-    future=True,
-    pool_pre_ping=True,
-)
-SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, class_=Session)
-
-
-def ensure_icre_schema() -> None:
+def ensure_icre_schema(session: Session) -> None:
     """Create the `icre` schema when needed.
 
-    This keeps DDL portable by selecting SQL by active dialect.
+    Uses the active session bind so schema setup stays on the same engine/
+    connection lifecycle as `db_session_manager.session_scope()`.
     """
-    dialect = engine.dialect.name
-    with engine.begin() as connection:
-        if dialect == "mssql":
-            connection.execute(
-                text(
-                    "IF NOT EXISTS (SELECT 1 FROM sys.schemas WHERE name = 'icre') "
-                    "EXEC('CREATE SCHEMA icre')"
-                )
-            )
-            return
-        if dialect == "postgresql":
-            connection.execute(text("CREATE SCHEMA IF NOT EXISTS icre"))
+    bind = session.get_bind()
+    dialect = bind.dialect.name
+
+    statement: TextClause | None = None
+    if dialect == "mssql":
+        statement = text(
+            "IF NOT EXISTS (SELECT 1 FROM sys.schemas WHERE name = 'icre') "
+            "EXEC('CREATE SCHEMA icre')"
+        )
+    elif dialect == "postgresql":
+        statement = text("CREATE SCHEMA IF NOT EXISTS icre")
+
+    if statement is not None:
+        session.execute(statement)
+        session.flush()
 
 
 def get_db() -> Generator[Session, None, None]:
-    """FastAPI dependency provider for SQLAlchemy sessions."""
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+    """FastAPI dependency provider for transactional SQLAlchemy sessions."""
+    with db_session_manager.session_scope() as session:
+        yield session

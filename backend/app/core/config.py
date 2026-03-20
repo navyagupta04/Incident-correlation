@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     environment: str = Field(default="development", alias="ENVIRONMENT")
     api_prefix: str = Field(default="", alias="API_PREFIX")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
+    use_ml_correlation: bool = Field(default=True, alias="USE_ML_CORRELATION")
+    model_path: str = Field(default="backend/models/correlation_model.pkl", alias="MODEL_PATH")
+    model_threshold: float = Field(default=0.75, alias="MODEL_THRESHOLD")
 
     database_enabled: bool = Field(default=False, alias="DATABASE_ENABLED")
     database_url: str | None = Field(default=None, alias="DATABASE_URL")
