@@ -1,0 +1,15 @@
+{
+  "f_time_window_score": 0.5614017844200134,
+  "f_same_site": 0.16682909429073334,
+  "f_time_delta_minutes": 0.15766848623752594,
+  "f_alert_type_semantic_sim": 0.02409404143691063,
+  "f_same_zone": 0.01874406635761261,
+  "f_source_match": 0.0140253696590662,
+  "f_distance_meters": 0.010390588082373142,
+  "f_zone_adjacent": 0.008793804794549942,
+  "f_source_complement": 0.008571838028728962,
+  "f_alert_type_match": 0.008233592845499516,
+  "f_severity_delta": 0.00803398434072733,
+  "f_severity_score": 0.006861396133899689,
+  "f_certainty_delta": 0.006351959425956011
+}

@@ -7,5 +7,5 @@ const PORT = 3000;
 app.use(express.static(path.join(__dirname)));
 
 app.listen(PORT, () => {
-  console.log(ICRE frontend server running at http://localhost:);
+  console.log(`ICRE frontend server running at http://localhost:${PORT}`);
 });

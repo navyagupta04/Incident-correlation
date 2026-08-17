@@ -1,0 +1,68 @@
+[
+  {
+    "zone_id": "ZONE-001",
+    "zone_name": "Main Entrance",
+    "site_code": "SITE-DELHI-01",
+    "building": "Block-A",
+    "floor": "GF",
+    "geo": {
+      "lat": 28.6148,
+      "lng": 77.2084
+    }
+  },
+  {
+    "zone_id": "ZONE-002",
+    "zone_name": "Boiler Room B1",
+    "site_code": "SITE-DELHI-01",
+    "building": "Block-B",
+    "floor": "B1",
+    "geo": {
+      "lat": 28.6127,
+      "lng": 77.2101
+    }
+  },
+  {
+    "zone_id": "ZONE-003",
+    "zone_name": "Loading Bay",
+    "site_code": "SITE-DELHI-01",
+    "building": "Block-A",
+    "floor": "F1",
+    "geo": {
+      "lat": 28.6131,
+      "lng": 77.2078
+    }
+  },
+  {
+    "zone_id": "ZONE-004",
+    "zone_name": "Parking Level 2",
+    "site_code": "SITE-DELHI-01",
+    "building": "Block-B",
+    "floor": "L2",
+    "geo": {
+      "lat": 28.6152,
+      "lng": 77.2096
+    }
+  },
+  {
+    "zone_id": "ZONE-005",
+    "zone_name": "Server Room F3",
+    "site_code": "SITE-DELHI-01",
+    "building": "Block-A",
+    "floor": "F3",
+    "geo": {
+      "lat": 28.6123,
+      "lng": 77.2108
+    }
+  },
+  {
+    "zone_id": "ZONE-006",
+    "zone_name": "Rooftop Access",
+    "site_code": "SITE-DELHI-01",
+    "building": "Block-B",
+    "floor": "F2",
+    "geo": {
+      "lat": 28.6141,
+      "lng": 77.2073
+    }
+  }
+]

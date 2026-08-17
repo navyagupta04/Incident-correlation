@@ -8,9 +8,10 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import DateTime, ForeignKey, Integer, PrimaryKeyConstraint, String, Text, UniqueConstraint, func
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.infrastructure.database import Base
+from app.infrastructure.database.base import Base
 
 
 class Incident(Base):
@@ -22,7 +23,7 @@ class Incident(Base):
         {"schema": "icre"},
     )
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    id: Mapped[uuid.UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     site_code: Mapped[str] = mapped_column(String(64), nullable=False)
     start_time: Mapped[datetime] = mapped_column(DateTime(timezone=False), nullable=False)
     end_time: Mapped[datetime] = mapped_column(DateTime(timezone=False), nullable=False)
@@ -42,7 +43,12 @@ class IncidentAlertMap(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    incident_id: Mapped[str] = mapped_column(ForeignKey("icre.incident.id"), nullable=False, index=True)
+    incident_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("icre.incident.id"),
+        nullable=False,
+        index=True,
+    )
     # No FK to dbo.OL_INCIDENTS because source table key constraints are not guaranteed.
     alert_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
 

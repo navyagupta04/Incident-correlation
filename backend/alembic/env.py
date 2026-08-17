@@ -8,12 +8,22 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from app.core.config import get_settings
 from app.infrastructure.database.base import Base
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
+
+# Ensure Alembic runs against the same database target as the application.
+try:
+    settings = get_settings()
+    if settings.database_url:
+        config.set_main_option("sqlalchemy.url", settings.database_url)
+except Exception:
+    # Fall back to sqlalchemy.url in alembic.ini when settings are unavailable.
+    pass
 
 target_metadata = Base.metadata
 

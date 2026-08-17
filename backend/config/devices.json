@@ -1,0 +1,105 @@
+[
+  {
+    "device_id": "CAM-001",
+    "type": "cctv",
+    "subtype": "IP_CAMERA",
+    "zone_id": "ZONE-001",
+    "location_description": "Main entrance turnstile camera"
+  },
+  {
+    "device_id": "CAM-002",
+    "type": "cctv",
+    "subtype": "IP_CAMERA",
+    "zone_id": "ZONE-003",
+    "location_description": "Loading bay overhead camera"
+  },
+  {
+    "device_id": "CAM-003",
+    "type": "cctv",
+    "subtype": "IP_CAMERA",
+    "zone_id": "ZONE-005",
+    "location_description": "Server room aisle camera"
+  },
+  {
+    "device_id": "CAM-004",
+    "type": "cctv",
+    "subtype": "IP_CAMERA",
+    "zone_id": "ZONE-006",
+    "location_description": "Rooftop access hatch camera"
+  },
+  {
+    "device_id": "SNS-001",
+    "type": "sensor",
+    "subtype": "smoke",
+    "zone_id": "ZONE-002",
+    "location_description": "Boiler room west wall sensor"
+  },
+  {
+    "device_id": "SNS-002",
+    "type": "sensor",
+    "subtype": "temperature",
+    "zone_id": "ZONE-004",
+    "location_description": "Parking level 2 central sensor"
+  },
+  {
+    "device_id": "SNS-003",
+    "type": "sensor",
+    "subtype": "smoke",
+    "zone_id": "ZONE-005",
+    "location_description": "Server room rack row B sensor"
+  },
+  {
+    "device_id": "SNS-004",
+    "type": "sensor",
+    "subtype": "temperature",
+    "zone_id": "ZONE-001",
+    "location_description": "Main lobby ceiling sensor"
+  },
+  {
+    "device_id": "SNS-005",
+    "type": "sensor",
+    "subtype": "smoke",
+    "zone_id": "ZONE-006",
+    "location_description": "Rooftop equipment bay sensor"
+  },
+  {
+    "device_id": "ACR-001",
+    "type": "access",
+    "subtype": "card_reader",
+    "zone_id": "ZONE-001",
+    "door_id": "DOOR-001",
+    "location_description": "Main entrance glass gate"
+  },
+  {
+    "device_id": "ACR-002",
+    "type": "access",
+    "subtype": "card_reader",
+    "zone_id": "ZONE-002",
+    "door_id": "DOOR-002",
+    "location_description": "Boiler room blast door"
+  },
+  {
+    "device_id": "ACR-003",
+    "type": "access",
+    "subtype": "card_reader",
+    "zone_id": "ZONE-003",
+    "door_id": "DOOR-003",
+    "location_description": "Loading bay shutter entry"
+  },
+  {
+    "device_id": "ACR-004",
+    "type": "access",
+    "subtype": "card_reader",
+    "zone_id": "ZONE-005",
+    "door_id": "DOOR-004",
+    "location_description": "Server room secure access door"
+  },
+  {
+    "device_id": "ACR-005",
+    "type": "access",
+    "subtype": "card_reader",
+    "zone_id": "ZONE-006",
+    "door_id": "DOOR-005",
+    "location_description": "Rooftop emergency stair door"
+  }
+]

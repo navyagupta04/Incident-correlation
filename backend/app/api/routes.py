@@ -4,7 +4,10 @@ This module should contain request/response handling only.
 Business orchestration belongs in app.application.
 """
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_db_session
@@ -17,11 +20,16 @@ from app.api.schemas import (
     IncidentTimelineResponse,
     ProcessAlertRequest,
     ProcessAlertResponse,
+    ReviewQueueResponse,
+    ReviewResolveRequest,
+    ReviewQueueItem,
     TopIncidentSummary,
 )
 from app.application.services import run_agent_for_alert
 from app.infrastructure.models.alert import Alert
+from app.infrastructure.models.icre_alert import IcreAlert
 from app.infrastructure.models.incident import Incident
+from app.infrastructure.models.review_queue import ReviewQueueItem as ReviewQueueItemModel
 from app.infrastructure.repositories.alert_repository import AlertRepository
 from app.infrastructure.repositories.incident_repository import IncidentRepository
 
@@ -60,6 +68,24 @@ def _to_alert_response(alert: Alert) -> AlertResponse:
         occurred_time=alert.occuredtime,
         reported_time=alert.reportedtime,
         last_updated_time=alert.lastupdatedtime,
+        source_type="LEGACY",
+    )
+
+
+def _to_icre_alert_response(alert: IcreAlert) -> AlertResponse:
+    return AlertResponse(
+        alert_id=int(alert.numeric_alert_id),
+        site_code=alert.site_code,
+        zone_name=alert.zone_name,
+        location_name=alert.location_id,
+        priority=alert.severity,
+        incident_type=alert.event_type,
+        incident_category=alert.source_type,
+        occurred_date=alert.timestamp,
+        source_type=alert.source_type,
+        device_id=alert.device_id,
+        geo_lat=alert.geo_lat,
+        geo_lng=alert.geo_lng,
     )
 
 
@@ -86,6 +112,7 @@ def incidents_summary(db: Session = Depends(get_db_session)) -> IncidentSummaryR
         else 0.0
     )
     top_incidents_rows = incident_repo.list_top_incidents_by_alert_count(limit=10)
+    source_type_breakdown = incident_repo.get_source_type_breakdown()
 
     return IncidentSummaryResponse(
         total_alerts_processed=total_alerts_processed,
@@ -93,7 +120,15 @@ def incidents_summary(db: Session = Depends(get_db_session)) -> IncidentSummaryR
         alerts_merged=alerts_merged,
         reduction_rate=round(float(reduction_rate), 4),
         top_incidents=[TopIncidentSummary(**row) for row in top_incidents_rows],
+        source_type_breakdown=source_type_breakdown,
     )
+
+
+@api_router.get("/incidents/source-breakdown", tags=["incidents"])
+def incidents_source_breakdown(db: Session = Depends(get_db_session)) -> dict[str, int]:
+    """Return counts of alerts grouped by source_type from icre.alerts."""
+    incident_repo = IncidentRepository(db)
+    return incident_repo.get_source_type_breakdown()
 
 
 @api_router.get("/incidents/{incident_id}", response_model=IncidentResponse, tags=["incidents"])
@@ -110,11 +145,18 @@ def get_incident(incident_id: str, db: Session = Depends(get_db_session)) -> Inc
 def list_incident_alerts(incident_id: str, db: Session = Depends(get_db_session)) -> list[AlertResponse]:
     """List alerts mapped to an incident."""
     incident_repo = IncidentRepository(db)
+    alert_repo = AlertRepository(db)
     incident = incident_repo.get_incident(incident_id)
     if incident is None:
         raise HTTPException(status_code=404, detail=f"Incident {incident_id} not found.")
-    alerts = incident_repo.list_alerts_for_incident(incident_id)
-    return [_to_alert_response(alert) for alert in alerts]
+    alert_ids = incident_repo.list_alert_ids_for_incident(incident_id)
+    legacy_alerts = alert_repo.get_alerts_by_ids(alert_ids)
+    icre_alerts = alert_repo.get_icre_alerts_by_numeric_ids(alert_ids)
+
+    merged: list[AlertResponse] = []
+    merged.extend(_to_alert_response(alert) for alert in legacy_alerts)
+    merged.extend(_to_icre_alert_response(alert) for alert in icre_alerts)
+    return merged
 
 
 @api_router.get("/incidents/{incident_id}/timeline", response_model=IncidentTimelineResponse, tags=["incidents"])
@@ -178,3 +220,57 @@ def process_alert(request: ProcessAlertRequest) -> ProcessAlertResponse:
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return ProcessAlertResponse(**result)
+
+
+@api_router.get("/review-queue", response_model=ReviewQueueResponse, tags=["review"])
+def get_review_queue(status: str = "PENDING", db: Session = Depends(get_db_session)) -> ReviewQueueResponse:
+    """List review queue items by status."""
+    incident_repo = IncidentRepository(db)
+    rows = incident_repo.list_review_queue(status=status)
+    items: list[ReviewQueueItem] = []
+    for row in rows:
+        parsed_explanation = None
+        if row.explanation:
+            try:
+                parsed_explanation = json.loads(row.explanation)
+            except json.JSONDecodeError:
+                parsed_explanation = {"raw": row.explanation}
+        items.append(
+            ReviewQueueItem(
+                id=row.id,
+                alert_id=row.alert_id,
+                candidate_incident_id=row.candidate_incident_id or "",
+                score=float(row.score),
+                explanation=parsed_explanation,
+                status=row.status,
+                created_at=row.created_at,
+            )
+        )
+    return ReviewQueueResponse(items=items, total=len(items))
+
+
+@api_router.patch("/review-queue/{item_id}/resolve", tags=["review"])
+def resolve_review_queue_item(
+    item_id: int,
+    request: ReviewResolveRequest,
+    db: Session = Depends(get_db_session),
+) -> dict[str, object]:
+    """Resolve a review queue item by merge or create_new action."""
+    incident_repo = IncidentRepository(db)
+    success = incident_repo.resolve_review_item(
+        item_id=item_id,
+        action=request.action,
+        operator_id=request.operator_id,
+    )
+    if not success:
+        raise HTTPException(status_code=404, detail=f"Review queue item {item_id} could not be resolved.")
+
+    refreshed = incident_repo._session.scalar(
+        select(ReviewQueueItemModel).where(ReviewQueueItemModel.id == item_id).limit(1)
+    )
+    incident_id = refreshed.candidate_incident_id if refreshed is not None else None
+    return {
+        "success": True,
+        "action": request.action,
+        "incident_id": incident_id,
+    }

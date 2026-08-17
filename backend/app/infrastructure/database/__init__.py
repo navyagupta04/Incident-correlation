@@ -10,14 +10,11 @@ Notes:
 from collections.abc import Generator
 
 from sqlalchemy import text
-from sqlalchemy.orm import DeclarativeBase, Session
+from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import TextClause
 
+from app.infrastructure.database.base import Base
 from app.infrastructure.database.session import db_session_manager
-
-
-class Base(DeclarativeBase):
-    """Declarative base for infrastructure ORM models."""
 
 
 def ensure_icre_schema(session: Session) -> None:

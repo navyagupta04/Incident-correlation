@@ -11,7 +11,7 @@ from app.core.config import get_settings
 class DatabaseSessionManager:
     """Lazy SQLAlchemy engine/session factory manager."""
 
-    def __init__(self, database_url: str, enabled: bool) -> None:
+    def __init__(self, database_url: str | None, enabled: bool) -> None:
         self._database_url = database_url
         self._enabled = enabled
         self._engine: Optional[Engine] = None
@@ -21,9 +21,11 @@ class DatabaseSessionManager:
         """Initialize engine and session factory on first use."""
         if not self._enabled:
             raise RuntimeError("Database access is disabled. Set DATABASE_ENABLED=true to enable it.")
+        if not self._database_url:
+            raise RuntimeError("Database URL is missing. Configure DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME.")
 
         if self._engine is None:
-            self._engine = create_engine(self._database_url, future=True, pool_pre_ping=True)
+            self._engine = create_engine(self._database_url, future=True, pool_pre_ping=True, echo=False)
             self._session_factory = sessionmaker(bind=self._engine, autoflush=False, autocommit=False)
 
     @contextmanager

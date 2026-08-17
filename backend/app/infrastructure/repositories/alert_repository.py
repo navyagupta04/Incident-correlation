@@ -249,3 +249,49 @@ class AlertRepository:
             for candidate in candidates
             if candidate.incrowid != pivot_alert.incrowid and (candidate.sicode or "") == (pivot_alert.sicode or "")
         ]
+
+    def get_icre_alert_by_id(self, alert_uuid: str) -> "IcreAlert | None":
+        from app.infrastructure.models.icre_alert import IcreAlert
+
+        return self._session.scalar(select(IcreAlert).where(IcreAlert.id == alert_uuid))
+
+    def to_domain_alert_from_icre(self, model: "IcreAlert") -> "DomainAlert | None":
+        from app.domain.entities import Alert as DomainAlert
+
+        if model.timestamp is None:
+            return None
+        numeric_alert_id = int(model.numeric_alert_id) if getattr(model, "numeric_alert_id", None) is not None else None
+        if numeric_alert_id is None:
+            # Legacy fallback for rows created before numeric ids were introduced.
+            numeric_alert_id = abs(hash(model.id)) % (10**9)
+
+        domain_alert = DomainAlert(
+            alert_id=numeric_alert_id,
+            site_code=model.site_code or "",
+            occurred_at=model.timestamp,
+            zone_name=model.zone_name,
+            location_name=model.location_id,
+            incident_type=model.event_type,
+            incident_category=model.source_type,
+            priority=model.severity,
+        )
+        try:
+            domain_alert.source_type = model.source_type
+            domain_alert.geo = {"lat": model.geo_lat, "lng": model.geo_lng} if model.geo_lat else None
+        except AttributeError:
+            pass
+        return domain_alert
+
+    def get_icre_alerts_by_ids(self, uuids: list[str]) -> list:
+        from app.infrastructure.models.icre_alert import IcreAlert
+
+        if not uuids:
+            return []
+        return list(self._session.scalars(select(IcreAlert).where(IcreAlert.id.in_(uuids))).all())
+
+    def get_icre_alerts_by_numeric_ids(self, numeric_ids: list[int]) -> list:
+        from app.infrastructure.models.icre_alert import IcreAlert
+
+        if not numeric_ids:
+            return []
+        return list(self._session.scalars(select(IcreAlert).where(IcreAlert.numeric_alert_id.in_(numeric_ids))).all())

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from difflib import SequenceMatcher
 from datetime import date, datetime, time
 from typing import Any
@@ -16,6 +17,10 @@ FEATURE_NAMES: tuple[str, ...] = (
     "event_type_match",
     "category_match",
     "severity_diff",
+    "distance_m",
+    "within_5min_flag",
+    "same_source_type",
+    "event_severity_numeric",
 )
 
 _SEVERITY_ORDER = {
@@ -131,6 +136,42 @@ def build_pair_features(alert_a: Any, alert_b: Any) -> list[float]:
     category_match = _eq(alert_a, alert_b, "incident_category", "incidentcatname")
     severity_diff = abs(_severity_value(alert_a) - _severity_value(alert_b))
 
+    geo_a = _get_attr(alert_a, "geo")
+    geo_b = _get_attr(alert_b, "geo")
+    lat_a = geo_a.get("lat") if isinstance(geo_a, dict) else _get_attr(alert_a, "geo_lat")
+    lng_a = geo_a.get("lng") if isinstance(geo_a, dict) else _get_attr(alert_a, "geo_lng")
+    lat_b = geo_b.get("lat") if isinstance(geo_b, dict) else _get_attr(alert_b, "geo_lat")
+    lng_b = geo_b.get("lng") if isinstance(geo_b, dict) else _get_attr(alert_b, "geo_lng")
+    try:
+        lat1 = float(lat_a)
+        lon1 = float(lng_a)
+        lat2 = float(lat_b)
+        lon2 = float(lng_b)
+        r = 6371000.0
+        phi1 = math.radians(lat1)
+        phi2 = math.radians(lat2)
+        dphi = math.radians(lat2 - lat1)
+        dlambda = math.radians(lon2 - lon1)
+        hav = (math.sin(dphi / 2.0) ** 2) + (math.cos(phi1) * math.cos(phi2) * (math.sin(dlambda / 2.0) ** 2))
+        distance_m = 2.0 * r * math.atan2(math.sqrt(hav), math.sqrt(1.0 - hav))
+    except (TypeError, ValueError):
+        distance_m = 0.0
+
+    within_5min_flag = 1.0 if time_diff_seconds <= 300 else 0.0
+
+    left_source = str(_get_attr(alert_a, "source_type") or "").strip().lower()
+    right_source = str(_get_attr(alert_b, "source_type") or "").strip().lower()
+    same_source_type = 1.0 if left_source and right_source and left_source == right_source else 0.0
+
+    sev_value = str(_get_attr(alert_a, "severity") or _get_attr(alert_a, "priority") or "").strip().upper()
+    severity_numeric_map = {
+        "CRITICAL": 4.0,
+        "HIGH": 3.0,
+        "MEDIUM": 2.0,
+        "LOW": 1.0,
+    }
+    event_severity_numeric = float(severity_numeric_map.get(sev_value, 0.0))
+
     return [
         float(time_diff_seconds),
         float(hour_difference),
@@ -141,4 +182,8 @@ def build_pair_features(alert_a: Any, alert_b: Any) -> list[float]:
         float(event_type_match),
         float(category_match),
         float(severity_diff),
+        float(distance_m),
+        float(within_5min_flag),
+        float(same_source_type),
+        float(event_severity_numeric),
     ]

@@ -26,6 +26,8 @@ WINDOW_MINUTES = 360
 CANDIDATE_WINDOW_MINUTES = 60
 MAX_INCIDENT_TIME_GAP_MINUTES = 60
 MODEL_THRESHOLD = 0.60
+REVIEW_THRESHOLD = 0.60
+MERGE_THRESHOLD = 0.93
 _SEVERITY_PRIORITY = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 _LOGGER = logging.getLogger(__name__)
 
@@ -249,7 +251,8 @@ def cluster_alerts(alert_list: list[DomainAlert]) -> list[DomainIncident]:
 
 def run_agent_for_alert(alert_id: int) -> dict[str, Any]:
     """Run deterministic incident decisioning for one alert id."""
-    model_threshold = MODEL_THRESHOLD
+    from app.core.config import get_settings as _get_settings
+    model_threshold = _get_settings().model_threshold
     with db_session_manager.session_scope() as session:
         alert_repo = AlertRepository(session)
         incident_repo = IncidentRepository(session)
@@ -362,6 +365,13 @@ def run_agent_for_alert(alert_id: int) -> dict[str, Any]:
                 if probability > 0.95:
                     break
 
+            _LOGGER.debug(
+                "Candidate detail | alert_id=%s incident_id=%s representatives=%s scores=%s",
+                alert_id,
+                candidate.id,
+                len(mapped_alerts),
+                [round(score, 4) for candidate_item, score, _explanation in incident_scores if candidate_item is not None],
+            )
             _LOGGER.info(
                 "Pivot alert %s vs incident %s max_probability=%.3f",
                 pivot.alert_id,
@@ -393,10 +403,16 @@ def run_agent_for_alert(alert_id: int) -> dict[str, Any]:
                 len(incident_scores),
             )
 
-            if best_score < model_threshold:
-                best_incident = None
+            # Per-source merge threshold adjustment
+            _SOURCE_MERGE_THRESHOLDS = {
+                "access": _get_settings().merge_threshold_access,
+                "cctv": 0.91,
+                "sensor": 0.90,
+            }
+            pivot_source = getattr(pivot, "incident_category", "").strip().lower()
+            effective_merge_threshold = _SOURCE_MERGE_THRESHOLDS.get(pivot_source, MERGE_THRESHOLD)
 
-            if best_incident is not None:
+            if best_score >= effective_merge_threshold:
                 merged_start = min(pivot.occurred_at, best_incident.start_time)
                 merged_end = max(pivot.occurred_at, best_incident.end_time)
                 merged_severity = max(
@@ -430,6 +446,21 @@ def run_agent_for_alert(alert_id: int) -> dict[str, Any]:
                         pivot,
                         reason="merged into best candidate incident",
                     ),
+                }
+            elif best_score >= REVIEW_THRESHOLD:
+                incident_repo.add_to_review_queue(
+                    alert_id=alert_id,
+                    candidate_incident_id=best_incident.id if best_incident else None,
+                    score=best_score,
+                    explanation=best_explanation,
+                )
+                return {
+                    "alert_id": alert_id,
+                    "incident_id": best_incident.id if best_incident else "",
+                    "decision": "review",
+                    "score": round(best_score, 4),
+                    "threshold": model_threshold,
+                    "explanation": best_explanation or {},
                 }
 
         # No active incident matched: create a new deterministic incident.

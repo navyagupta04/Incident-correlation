@@ -1,0 +1,43 @@
+Training rows loaded: 5158
+Train rows: 4126 | Test rows: 1032
+
+Cross-validation AUC (5-fold): 0.9957 +- 0.0013
+
+Test set metrics:
+  Accuracy:  0.9748
+  Precision: 0.9635
+  Recall:    0.9932
+  F1 Score:  0.9781
+  AUC-ROC:   0.9952
+
+Confusion matrix:
+  [[425  22]
+   [4  581]]
+
+Threshold analysis (find optimal merge threshold):
+threshold | precision | recall | f1    | % predicted merge
+----------|-----------|--------|-------|------------------
+0.30      | 0.9605    | 0.9983 | 0.9790 | 58.91%
+0.40      | 0.9620    | 0.9966 | 0.9790 | 58.72%
+0.50      | 0.9635    | 0.9932 | 0.9781 | 58.43%
+0.55      | 0.9635    | 0.9932 | 0.9781 | 58.43%
+0.60      | 0.9635    | 0.9915 | 0.9773 | 58.33%
+0.65      | 0.9634    | 0.9897 | 0.9764 | 58.24%
+0.70      | 0.9633    | 0.9863 | 0.9747 | 58.04%
+0.75      | 0.9649    | 0.9863 | 0.9755 | 57.95%
+0.80      | 0.9663    | 0.9795 | 0.9728 | 57.46%
+
+Feature importances (all 13, ranked):
+  1. f_time_window_score: 0.561402
+  2. f_same_site: 0.166829
+  3. f_time_delta_minutes: 0.157668
+  4. f_alert_type_semantic_sim: 0.024094
+  5. f_same_zone: 0.018744
+  6. f_source_match: 0.014025
+  7. f_distance_meters: 0.010391
+  8. f_zone_adjacent: 0.008794
+  9. f_source_complement: 0.008572
+  10. f_alert_type_match: 0.008234
+  11. f_severity_delta: 0.008034
+  12. f_severity_score: 0.006861
+  13. f_certainty_delta: 0.006352

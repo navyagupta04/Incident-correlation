@@ -5,6 +5,7 @@ stable compared to internal domain entities.
 """
 
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -55,6 +56,7 @@ class IncidentSummaryResponse(BaseModel):
     alerts_merged: int = Field(description="Number of alerts merged into existing incidents.")
     reduction_rate: float = Field(description="Correlation reduction rate.")
     top_incidents: list[TopIncidentSummary] = Field(description="Top 10 incidents by mapped alert count.")
+    source_type_breakdown: dict[str, int] | None = Field(default=None, description="Alert source type counts.")
 
 
 class IncidentTimelineAlert(BaseModel):
@@ -93,6 +95,31 @@ class AlertResponse(BaseModel):
     occurred_time: str | None = Field(default=None, description="Occurred time from source.")
     reported_time: str | None = Field(default=None, description="Reported time from source.")
     last_updated_time: str | None = Field(default=None, description="Last updated time from source.")
+    source_type: str | None = Field(default=None, description="Source type (CCTV/SENSOR/ACCESS/LEGACY).")
+    device_id: str | None = Field(default=None, description="Device identifier.")
+    merge_score: float | None = Field(default=None, description="Merge score for the alert if available.")
+    geo_lat: float | None = Field(default=None, description="Latitude coordinate.")
+    geo_lng: float | None = Field(default=None, description="Longitude coordinate.")
+
+
+class ReviewQueueItem(BaseModel):
+    id: int
+    alert_id: str
+    candidate_incident_id: str
+    score: float
+    explanation: dict | None
+    status: str
+    created_at: datetime
+
+
+class ReviewQueueResponse(BaseModel):
+    items: list[ReviewQueueItem]
+    total: int
+
+
+class ReviewResolveRequest(BaseModel):
+    action: Literal["merge", "create_new"]
+    operator_id: str | None = None
 
 
 class ProcessAlertRequest(BaseModel):

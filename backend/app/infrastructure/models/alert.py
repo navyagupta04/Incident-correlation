@@ -1,22 +1,17 @@
-"""Immutable alert ledger model mapped to existing SQL Server table.
-
-The source alert table (`dbo.OL_INCIDENTS`) is immutable and must never be
-created/dropped by ICRE migrations.
-"""
+"""Legacy alert ledger model."""
 
 from datetime import date, datetime
 
-from sqlalchemy import Date, Integer, String, event
+from sqlalchemy import Date, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.infrastructure.database import Base
+from app.infrastructure.database.base import Base
 
 
 class Alert(Base):
-    """ORM mapping to existing immutable alert ledger."""
+    """ORM mapping for legacy alerts."""
 
     __tablename__ = "OL_INCIDENTS"
-    __table_args__ = {"schema": "dbo"}
 
     incrowid: Mapped[int] = mapped_column("INCROWID", Integer, primary_key=True)
     sicode: Mapped[str | None] = mapped_column("SICODE", String(64), nullable=True)
@@ -31,11 +26,3 @@ class Alert(Base):
     occuredtime: Mapped[str | None] = mapped_column("OCCUREDTIME", String(16), nullable=True)
     reportedtime: Mapped[str | None] = mapped_column("REPORTEDTIME", String(16), nullable=True)
     lastupdatedtime: Mapped[str | None] = mapped_column("LASTUPDATEDTIME", String(16), nullable=True)
-
-
-def _prevent_alert_ddl(*_: object, **__: object) -> None:
-    raise RuntimeError("DDL is blocked for immutable table dbo.OL_INCIDENTS.")
-
-
-event.listen(Alert.__table__, "before_create", _prevent_alert_ddl)
-event.listen(Alert.__table__, "before_drop", _prevent_alert_ddl)

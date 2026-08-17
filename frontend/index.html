@@ -3,12 +3,336 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ICRE Dashboard</title>
+    <title>ICRE — Incident Correlation & Resolution Engine</title>
+    <meta name="description" content="ICRE is an enterprise-grade dashboard for real-time incident correlation, alert processing, and resolution tracking." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <h1>ICRE Dashboard</h1>
-    <div id="incidents">Loading incidents...</div>
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-icon">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <path d="M12 2L2 7l10 5 10-5-10-5z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+            <path d="M2 17l10 5 10-5" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+            <path d="M2 12l10 5 10-5" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <span class="brand-name">ICRE</span>
+      </div>
+
+      <nav class="sidebar-nav">
+        <a href="#" class="nav-item active" id="nav-overview" data-view="overview">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>
+            <rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
+          </svg>
+          <span>Overview</span>
+        </a>
+        <a href="#" class="nav-item" id="nav-incidents" data-view="incidents">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+            <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+          </svg>
+          <span>Incidents</span>
+          <span class="nav-badge" id="incidents-badge">—</span>
+        </a>
+        <a href="#" class="nav-item" id="nav-alerts" data-view="alerts">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+            <path d="M13.73 21a2 2 0 01-3.46 0"/>
+          </svg>
+          <span>Process Alert</span>
+        </a>
+        <a href="#" class="nav-item" id="nav-review" data-view="review">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/>
+          </svg>
+          <span>Review Queue</span>
+          <span class="nav-badge review-badge" id="review-badge">—</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="health-indicator" id="health-dot">
+          <span class="health-pulse"></span>
+          <span class="health-label" id="health-label">Connecting…</span>
+        </div>
+        <div class="api-url">localhost:8000</div>
+      </div>
+    </aside>
+
+    <!-- Main -->
+    <main class="main" id="main-content">
+      <!-- Top bar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="sidebar-toggle" id="sidebar-toggle" aria-label="Toggle sidebar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+          </button>
+          <h1 class="page-title" id="page-title">Overview</h1>
+        </div>
+        <div class="topbar-right">
+          <button class="btn btn-ghost" id="refresh-btn" title="Refresh data">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/>
+              <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/>
+            </svg>
+            Refresh
+          </button>
+          <div class="last-updated" id="last-updated">Never</div>
+        </div>
+      </header>
+
+      <!-- ═══════════════ OVERVIEW VIEW ═══════════════ -->
+      <section class="view active" id="view-overview">
+        <div class="stats-grid" id="stats-grid">
+          <div class="stat-card" id="stat-alerts">
+            <div class="stat-icon alerts-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+                <path d="M13.73 21a2 2 0 01-3.46 0"/>
+              </svg>
+            </div>
+            <div class="stat-info">
+              <div class="stat-value" id="sv-alerts">—</div>
+              <div class="stat-label">Total Alerts</div>
+            </div>
+            <div class="stat-trend" id="st-alerts"></div>
+          </div>
+          <div class="stat-card" id="stat-incidents">
+            <div class="stat-icon incidents-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+                <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+              </svg>
+            </div>
+            <div class="stat-info">
+              <div class="stat-value" id="sv-incidents">—</div>
+              <div class="stat-label">Total Incidents</div>
+            </div>
+          </div>
+          <div class="stat-card" id="stat-merged">
+            <div class="stat-icon merged-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/>
+                <path d="M13 6h3a2 2 0 012 2v7"/>
+                <line x1="6" y1="9" x2="6" y2="21"/>
+              </svg>
+            </div>
+            <div class="stat-info">
+              <div class="stat-value" id="sv-merged">—</div>
+              <div class="stat-label">Alerts Merged</div>
+            </div>
+          </div>
+          <div class="stat-card highlight-card" id="stat-reduction">
+            <div class="stat-icon reduction-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/>
+                <polyline points="16 7 22 7 22 13"/>
+              </svg>
+            </div>
+            <div class="stat-info">
+              <div class="stat-value" id="sv-reduction">—</div>
+              <div class="stat-label">Reduction Rate</div>
+            </div>
+            <div class="reduction-ring" id="reduction-ring">
+              <svg viewBox="0 0 60 60" class="ring-svg">
+                <circle cx="30" cy="30" r="24" class="ring-bg"/>
+                <circle cx="30" cy="30" r="24" class="ring-fill" id="ring-fill-circle"/>
+              </svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="dashboard-grid">
+          <!-- Source breakdown -->
+          <div class="card" id="card-sources">
+            <div class="card-header">
+              <h2 class="card-title">Alert Sources</h2>
+              <span class="card-badge">Live</span>
+            </div>
+            <div class="source-bars" id="source-bars">
+              <div class="skeleton-block"></div>
+              <div class="skeleton-block"></div>
+              <div class="skeleton-block"></div>
+            </div>
+          </div>
+
+          <!-- Top incidents -->
+          <div class="card" id="card-top-incidents">
+            <div class="card-header">
+              <h2 class="card-title">Top Incidents by Alert Count</h2>
+            </div>
+            <div class="top-incidents-list" id="top-incidents-list">
+              <div class="skeleton-block"></div>
+              <div class="skeleton-block"></div>
+              <div class="skeleton-block"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═══════════════ INCIDENTS VIEW ═══════════════ -->
+      <section class="view" id="view-incidents">
+        <div class="view-toolbar">
+          <div class="search-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input type="text" id="incident-search" placeholder="Filter by site, ID, severity…" autocomplete="off" />
+          </div>
+          <div class="filter-chips" id="severity-filters">
+            <button class="chip active" data-severity="all">All</button>
+            <button class="chip critical" data-severity="critical">Critical</button>
+            <button class="chip high" data-severity="high">High</button>
+            <button class="chip medium" data-severity="medium">Medium</button>
+            <button class="chip low" data-severity="low">Low</button>
+            <button class="chip info" data-severity="info">Info</button>
+          </div>
+        </div>
+
+        <div class="table-wrapper">
+          <table class="data-table" id="incidents-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Site</th>
+                <th>Severity</th>
+                <th>Start Time</th>
+                <th>End Time</th>
+                <th>Duration</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="incidents-tbody">
+              <tr><td colspan="7" class="table-loading">Loading incidents…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ═══════════════ INCIDENT DETAIL PANEL ═══════════════ -->
+      <div class="detail-panel" id="detail-panel">
+        <div class="detail-overlay" id="detail-overlay"></div>
+        <div class="detail-content">
+          <div class="detail-header">
+            <div>
+              <h2 class="detail-title" id="detail-title">Incident Detail</h2>
+              <div class="detail-meta" id="detail-meta"></div>
+            </div>
+            <button class="btn btn-ghost close-btn" id="close-detail">✕</button>
+          </div>
+          <div class="detail-body" id="detail-body">
+            <div class="loading-spinner"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ═══════════════ PROCESS ALERT VIEW ═══════════════ -->
+      <section class="view" id="view-alerts">
+        <div class="process-layout">
+          <div class="card process-card">
+            <div class="card-header">
+              <h2 class="card-title">Process Alert Through Correlation Engine</h2>
+            </div>
+            <p class="process-desc">Enter an alert ID to run it through the ICRE deterministic scoring pipeline. The engine will decide to <strong>merge</strong>, <strong>review</strong>, or <strong>create</strong> a new incident.</p>
+            <div class="process-form">
+              <div class="input-group">
+                <label for="alert-id-input">Alert ID</label>
+                <input type="number" id="alert-id-input" placeholder="e.g. 1042" min="1" />
+              </div>
+              <button class="btn btn-primary" id="process-btn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polygon points="5 3 19 12 5 21 5 3"/>
+                </svg>
+                Run Correlation
+              </button>
+            </div>
+
+            <div class="process-result hidden" id="process-result">
+              <div class="result-decision" id="result-decision-badge"></div>
+              <div class="result-grid">
+                <div class="result-item">
+                  <span class="result-label">Alert ID</span>
+                  <span class="result-val mono" id="res-alert-id">—</span>
+                </div>
+                <div class="result-item">
+                  <span class="result-label">Incident ID</span>
+                  <span class="result-val mono" id="res-incident-id">—</span>
+                </div>
+                <div class="result-item">
+                  <span class="result-label">Score</span>
+                  <span class="result-val" id="res-score">—</span>
+                </div>
+                <div class="result-item">
+                  <span class="result-label">Threshold</span>
+                  <span class="result-val" id="res-threshold">—</span>
+                </div>
+              </div>
+              <div class="score-bar-section">
+                <div class="score-bar-label">
+                  <span>Correlation Score</span>
+                  <span id="score-bar-pct">0%</span>
+                </div>
+                <div class="score-bar-track">
+                  <div class="score-bar-fill" id="score-bar-fill"></div>
+                  <div class="score-threshold-marker" id="score-threshold-marker"></div>
+                </div>
+              </div>
+              <div class="explanation-section">
+                <h3 class="explanation-title">Explanation</h3>
+                <div class="explanation-grid" id="explanation-grid"></div>
+                <div class="explanation-reason" id="explanation-reason"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Alert lookup -->
+          <div class="card lookup-card">
+            <div class="card-header">
+              <h2 class="card-title">Alert Lookup</h2>
+            </div>
+            <div class="input-group">
+              <label for="lookup-id-input">Alert ID</label>
+              <input type="number" id="lookup-id-input" placeholder="e.g. 1042" min="1" />
+            </div>
+            <button class="btn btn-secondary" id="lookup-btn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+              Lookup Alert
+            </button>
+            <div class="lookup-result hidden" id="lookup-result"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═══════════════ REVIEW QUEUE VIEW ═══════════════ -->
+      <section class="view" id="view-review">
+        <div class="view-toolbar">
+          <div class="filter-chips" id="review-status-filters">
+            <button class="chip active" data-status="PENDING">Pending</button>
+            <button class="chip" data-status="RESOLVED">Resolved</button>
+            <button class="chip" data-status="REJECTED">Rejected</button>
+          </div>
+          <div class="queue-count"><span id="queue-count">0</span> items</div>
+        </div>
+
+        <div class="review-list" id="review-list">
+          <div class="table-loading">Loading review queue…</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Toast container -->
+    <div class="toast-container" id="toast-container"></div>
+
     <script src="app.js"></script>
   </body>
 </html>

@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -268,6 +269,35 @@ class IncidentRepository:
         self._session.flush()
         return existing
 
+    def add_to_review_queue(
+        self,
+        alert_id: str,
+        candidate_incident_id: str | None,
+        score: float,
+        explanation: dict | None,
+    ) -> None:
+        from app.infrastructure.models.review_queue import ReviewQueueItem
+        import json
+
+        existing = self._session.scalar(
+            select(ReviewQueueItem)
+            .where(ReviewQueueItem.alert_id == str(alert_id))
+            .where(ReviewQueueItem.status == "PENDING")
+            .limit(1)
+        )
+        if existing is not None:
+            return
+
+        item = ReviewQueueItem(
+            alert_id=str(alert_id),
+            candidate_incident_id=candidate_incident_id,
+            score=score,
+            explanation=json.dumps(explanation) if explanation else None,
+            status="PENDING",
+        )
+        self._session.add(item)
+        self._session.flush()
+
     def update_checkpoint(self, timestamp: datetime) -> Checkpoint:
         """Create/update checkpoint with latest processed timestamp."""
         checkpoint = self.get_checkpoint()
@@ -281,3 +311,96 @@ class IncidentRepository:
         self._session.flush()
         self._session.refresh(checkpoint)
         return checkpoint
+
+    def list_review_queue(self, status: str = "PENDING") -> list["ReviewQueueItem"]:
+        from app.infrastructure.models.review_queue import ReviewQueueItem
+
+        stmt = select(ReviewQueueItem)
+        if status:
+            stmt = stmt.where(ReviewQueueItem.status == status)
+        stmt = stmt.order_by(ReviewQueueItem.created_at.desc(), ReviewQueueItem.id.desc())
+        return list(self._session.scalars(stmt).all())
+
+    def resolve_review_item(self, item_id: int, action: str, operator_id: str | None) -> bool:
+        from app.application.services import _ClusterState, _cluster_to_incident
+        from app.domain.services import severity_label
+        from app.infrastructure.models.icre_alert import IcreAlert
+        from app.infrastructure.models.review_queue import ReviewQueueItem
+        from app.infrastructure.repositories.alert_repository import AlertRepository
+
+        item = self._session.scalar(select(ReviewQueueItem).where(ReviewQueueItem.id == item_id).limit(1))
+        if item is None:
+            return False
+
+        icre_alert = self._session.scalar(
+            select(IcreAlert).where(IcreAlert.id == item.alert_id).limit(1)
+        )
+        if icre_alert is None:
+            return False
+
+        alert_repo = AlertRepository(self._session)
+        domain_alert = alert_repo.to_domain_alert_from_icre(icre_alert)
+        if domain_alert is None:
+            return False
+
+        numeric_alert_id = int(icre_alert.numeric_alert_id)
+        if action == "merge":
+            if not item.candidate_incident_id:
+                return False
+            candidate = self.get_incident(item.candidate_incident_id)
+            if candidate is None:
+                return False
+
+            merged_start = min(domain_alert.occurred_at, candidate.start_time)
+            merged_end = max(domain_alert.occurred_at, candidate.end_time)
+            merged_severity = max(
+                [severity_label(domain_alert), candidate.severity],
+                key=lambda label: {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}.get(label, 0),
+            )
+            self.upsert_incident_with_alerts(
+                incident_id=candidate.id,
+                site_code=candidate.site_code,
+                start_time=merged_start,
+                end_time=merged_end,
+                severity=merged_severity,
+                explanation=f"Resolved from review queue item {item_id} by merge.",
+                alert_ids=[numeric_alert_id],
+            )
+            item.status = "RESOLVED_MERGE"
+        elif action == "create_new":
+            single_cluster = _ClusterState(
+                site_code=domain_alert.site_code.strip().lower(),
+                alerts=[domain_alert],
+                alert_ids=[numeric_alert_id],
+                start_time=domain_alert.occurred_at,
+                end_time=domain_alert.occurred_at,
+            )
+            incident = _cluster_to_incident(single_cluster)
+            self.upsert_incident_with_alerts(
+                incident_id=incident.incident_id,
+                site_code=incident.site_code,
+                start_time=incident.start_time,
+                end_time=incident.end_time,
+                severity=incident.severity,
+                explanation=f"Resolved from review queue item {item_id} by create_new.",
+                alert_ids=list(incident.alert_ids),
+            )
+            item.candidate_incident_id = incident.incident_id
+            item.status = "RESOLVED_NEW"
+        else:
+            return False
+
+        item.operator_id = operator_id
+        item.resolved_at = datetime.utcnow()
+        self._session.flush()
+        return True
+
+    def get_source_type_breakdown(self) -> dict[str, int]:
+        from app.infrastructure.models.icre_alert import IcreAlert
+
+        rows = self._session.execute(
+            select(IcreAlert.source_type, func.count(IcreAlert.id))
+            .group_by(IcreAlert.source_type)
+            .order_by(IcreAlert.source_type.asc())
+        ).all()
+        return {str(source_type or "UNKNOWN"): int(count) for source_type, count in rows}
